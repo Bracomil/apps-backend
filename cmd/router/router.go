@@ -10,6 +10,7 @@ import (
 	"github.com/bracomil/bracomil-internal-api-back/cmd/internal/bling"
 	"github.com/bracomil/bracomil-internal-api-back/cmd/internal/db"
 	"github.com/bracomil/bracomil-internal-api-back/cmd/internal/ofx"
+	"github.com/bracomil/bracomil-internal-api-back/cmd/internal/paymentlink"
 	permission "github.com/bracomil/bracomil-internal-api-back/cmd/internal/permissions"
 	"github.com/bracomil/bracomil-internal-api-back/cmd/internal/user"
 	"github.com/bracomil/bracomil-internal-api-back/cmd/middlewares"
@@ -48,6 +49,15 @@ func Setup(log *logger.Logger, db *db.DB, app *fiber.App) error {
 	blingClient := httpclient.New(baseUrl, blingTokenManager, httpclient.WithLimiter(limiter))
 	blingHandler := bling.NewHandler(log, blingClient)
 
+	// Payment Link (Cielo) — reusa o blingClient para buscar dados do pedido
+	// e fala com a Cielo via headers MerchantId/MerchantKey.
+	cieloClient := paymentlink.NewCieloClient(paymentlink.CieloConfig{
+		BaseURL:     utils.GetEnv("CIELO_LINKPAY_BASE_URL", "https://cieloecommerce.cielo.com.br"),
+		MerchantID:  utils.GetEnv("CIELO_LINKPAY_MERCHANT_ID", ""),
+		MerchantKey: utils.GetEnv("CIELO_LINKPAY_MERCHANT_KEY", ""),
+	})
+	paymentLinkHandler := paymentlink.NewHandler(log, paymentlink.NewService(log, blingClient, cieloClient))
+
 	// Auth Handler
 	userRepository := user.NewRepository(db)
 	userService := user.NewService(userRepository)
@@ -80,5 +90,8 @@ func Setup(log *logger.Logger, db *db.DB, app *fiber.App) error {
 	protected.Post("/bling/contas/receber/baixar", blingHandler.SettleBatchReceipts)
 	// OFX Routes
 	protected.Post("/ofx/parse", ofxHandler.ParseFile)
+	// Payment Link (Cielo) Routes
+	protected.Get("/payment-link/orders/:number", paymentLinkHandler.LookupOrder)
+	protected.Post("/payment-link", paymentLinkHandler.CreateLink)
 	return nil
 }
